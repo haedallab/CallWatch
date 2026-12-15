@@ -1,4 +1,4 @@
-# 하루 1회: callwatch Supabase DB를 읽어 무료 플랜 자동 일시정지(7일 무활동)를 막고,
+# 하루 1회: callwatch Supabase DB에 요청을 보내 무료 플랜 자동 일시정지(7일 무활동)를 막고,
 # 저장소 커밋이 45일 넘게 없으면 작은 커밋을 남겨 GitHub의 예약 워크플로 60일 자동 비활성화를 막음
 # 필요 Secret (Settings > Secrets and variables > Actions): CALLWATCH_SUPABASE_KEY
 #   = callwatch 프로젝트의 publishable(anon) 키 (Supabase 대시보드 > Project Settings > API Keys)
@@ -29,7 +29,15 @@ jobs:
             -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
             "https://uluxycoeflufapohrfrw.supabase.co/rest/v1/reports?select=*&limit=1")
           echo "callwatch REST $code"
-          case "$code" in 2*) ;; *) head -c 300 /tmp/body; echo; echo "::error::callwatch 응답 $code"; exit 1 ;; esac
+          # 테이블은 RLS와 권한으로 공개 API에서 막혀 있음(README). 그래서 anon 키의 읽기는
+          # Postgres가 실제로 쿼리를 실행한 뒤 permission denied(42501)로 거절되는데, 이것도 DB 활동이므로 정상으로 봄
+          if [ "${code#2}" != "$code" ]; then
+            echo "callwatch DB 응답 정상"
+          elif { [ "$code" = 401 ] || [ "$code" = 403 ]; } && grep -q '"42501"' /tmp/body; then
+            echo "callwatch DB 도달(공개 읽기 권한 없음: 의도된 차단)"
+          else
+            head -c 300 /tmp/body; echo; echo "::error::callwatch 응답 $code"; exit 1
+          fi
 
       - uses: actions/checkout@v5
       - name: 예약 워크플로 60일 비활성화 방지
